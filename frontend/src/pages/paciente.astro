@@ -1,0 +1,143 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import Navbar from '../components/Navbar.astro';
+---
+
+<BaseLayout title="Portal del Paciente - OpenS">
+  <Navbar />
+  <main class="max-w-4xl mx-auto px-4 py-10">
+    <div id="patient-profile" class="text-center mb-10">
+      <div class="w-20 h-20 rounded-full bg-gradient-to-br from-indigo-500 to-blue-500 flex items-center justify-center mx-auto mb-4 shadow-xl shadow-indigo-200">
+        <span id="profile-initials" class="text-white text-3xl font-extrabold">—</span>
+      </div>
+      <h1 id="profile-name" class="text-3xl font-extrabold text-slate-900">Cargando...</h1>
+      <p id="profile-sub" class="text-slate-500 mt-1"></p>
+    </div>
+
+    <div class="grid md:grid-cols-2 gap-6 mb-8">
+      <div class="p-6 rounded-2xl border border-slate-200 bg-white">
+        <h2 class="font-bold text-slate-800 mb-4">Datos del Paciente</h2>
+        <div id="profile-details" class="space-y-3 text-sm">
+          <p class="text-slate-400">Cargando datos...</p>
+        </div>
+      </div>
+      <div class="p-6 rounded-2xl border border-slate-200 bg-white text-center flex flex-col items-center justify-center">
+        <h2 class="font-bold text-slate-800 mb-4">Código QR</h2>
+        <div class="w-40 h-40 bg-slate-100 rounded-2xl border-2 border-dashed border-slate-300 flex items-center justify-center">
+          <span class="text-slate-400 text-xs">Portabilidad de datos</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="p-6 rounded-2xl border border-slate-200 bg-white">
+      <h2 class="font-bold text-slate-800 mb-6">Historial Médico</h2>
+      <div id="patient-records" class="relative pl-8 space-y-6 before:absolute before:left-3 before:top-2 before:bottom-2 before:w-0.5 before:bg-indigo-200">
+        <p id="records-status" class="text-sm text-slate-400 text-center py-4 pl-0">Cargando registros...</p>
+      </div>
+    </div>
+  </main>
+</BaseLayout>
+
+<script>
+  import { createClient } from '@supabase/supabase-js'
+  const supabase = createClient(import.meta.env.PUBLIC_SUPABASE_URL, import.meta.env.PUBLIC_SUPABASE_ANON_KEY)
+
+  const API = '/api/v1';
+
+  async function apiFetch(path: string) {
+    try { 
+      const r = await fetch(path); 
+      if (r.ok) return await r.json(); 
+    } catch (e) { console.error("Error en fetch local:", e); }
+    
+    try { 
+      const r = await fetch(`http://localhost:8001${path}`); 
+      if (r.ok) return await r.json(); 
+    } catch (e) { console.error("Error en fetch fallback:", e); }
+    
+    return null;
+  }
+
+  function initials(name: string) { 
+    return name.split(' ').map(w => w[0]).join('').toUpperCase().slice(0, 2); 
+  }
+
+  // Función principal unificada
+  async function init() {
+    try {
+      // 1. Verificar Autenticación
+      const { data: { user }, error: authError } = await supabase.auth.getUser();
+      if (authError || !user) {
+        window.location.href = '/auth';
+        return;
+      }
+
+      // 2. Obtener Perfil (donde se guarda el nombre y rol)
+      const { data: profile, error: profileError } = await supabase
+        .from('profiles')
+        .select('*')
+        .eq('id', user.id)
+        .single();
+
+      if (profileError || !profile) {
+        document.getElementById('profile-name')!.textContent = "Error al cargar perfil";
+        console.error("Error de perfil:", profileError);
+        return;
+      }
+
+      // 3. Verificar Rol
+      if (profile.role !== 'paciente') {
+        alert("Acceso denegado: Tu cuenta no es de paciente.");
+        window.location.href = '/doctor';
+        return;
+      }
+
+      // 4. Renderizar Interfaz con los datos del perfil (ej. Gabriela Carpio)
+      const name = profile.full_name || profile.name || user.email || 'Usuario';
+      document.getElementById('profile-initials')!.textContent = initials(name);
+      document.getElementById('profile-name')!.textContent = name;
+      document.getElementById('profile-sub')!.textContent = `ID de Paciente: ${profile.id.slice(0,8)}`;
+
+      const details: string[] = [];
+      details.push(`<div class="flex justify-between"><span class="text-slate-500">Email</span><span class="font-medium">${user.email}</span></div>`);
+      if (profile.phone) {
+        details.push(`<div class="flex justify-between"><span class="text-slate-500">Teléfono</span><span class="font-medium">${profile.phone}</span></div>`);
+      }
+      document.getElementById('profile-details')!.innerHTML = details.join('');
+
+      // 5. Cargar Historial Médico
+      const recData = await apiFetch(`${API}/patients/${profile.id}/records`);
+      const records = recData?.records || [];
+      const container = document.getElementById('patient-records')!;
+      
+      if (records.length === 0) {
+        container.innerHTML = '<p class="text-sm text-slate-400 text-center py-4 pl-0">Sin registros médicos disponibles.</p>';
+      } else {
+        const icons: Record<string, {emoji: string; bg: string}> = {
+          cardiology: {emoji: '❤', bg: 'bg-red-100'},
+          lab: {emoji: '🧪', bg: 'bg-purple-100'},
+          prescription: {emoji: '💊', bg: 'bg-blue-100'},
+        };
+
+        container.innerHTML = records.map((r: any) => {
+          const {emoji, bg} = icons[r.type] || {emoji: '📋', bg: 'bg-slate-100'};
+          const dateStr = r.date ? new Date(r.date).toLocaleDateString('es', {year: 'numeric', month: 'short', day: 'numeric'}) : 'Fecha no disp.';
+          return `<div class="relative animate-fade-in">
+            <div class="absolute -left-8 w-6 h-6 rounded-full ${bg} flex items-center justify-center border-2 border-white shadow"><span class="text-xs">${emoji}</span></div>
+            <div class="bg-slate-50 rounded-xl p-4">
+              <p class="text-xs font-semibold text-indigo-600 mb-1">${dateStr}</p>
+              <h3 class="font-bold text-slate-800">${r.description || 'Consulta General'}</h3>
+              ${r.diagnosis ? `<p class="text-sm text-slate-600 mt-1">${r.diagnosis}</p>` : ''}
+            </div>
+          </div>`;
+        }).join('');
+      }
+    } catch (err) {
+      console.error("Error crítico en la aplicación:", err);
+      document.getElementById('profile-name')!.textContent = "Error inesperado";
+    }
+  }
+
+  // Ejecutar la inicialización
+  init();
+</script>
